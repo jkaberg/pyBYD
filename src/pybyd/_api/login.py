@@ -152,6 +152,8 @@ def parse_login_response(
     """
     code = str(outer_response.get("code", ""))
     if code != "0":
+        # the code is the only clue when the app accepts the same credentials
+        _logger.debug("Login rejected: code=%s message=%s", code, outer_response.get("message", ""))
         if code in SERVER_TIME_DIFF_CODES:
             raise BydServerTimeError(
                 f"Login failed: code={code} message={outer_response.get('message', '')}",
