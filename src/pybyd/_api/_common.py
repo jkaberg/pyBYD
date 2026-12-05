@@ -234,16 +234,17 @@ async def post_vehicle_json(
     now_ms: int | None = None,
     not_supported_codes: frozenset[str] | None = None,
     extra_code_map: dict[frozenset[str], type[BydApiError]] | None = None,
+    owner_user_type: str | None = USER_TYPE_OWNER,
 ) -> Any:
-    """Post a request that reaches the car, with this account's ``userType`` on it.
+    """Post a vehicle request with this account's signed outer ``userType``.
 
     Since 2026-11-12 the cloud refuses realtime, HVAC status, GPS and remote
     control to a guest account (a car shared through "Family and friends")
     that does not send a signed outer ``userType: "1"`` — with ``code=1001``,
     while login, the vehicle list and the charging endpoints keep working.
-    An owner that sends the field is refused too (8003), and so is a guest
-    that sends it to ``/control/smartCharge/homePage`` (8002), so the field
-    is per endpoint and does not belong in :func:`post_token_json`.
+    Owners send ``"0"`` and get 8003 if they send ``"1"``. A guest gets
+    8002 for sending ``"1"`` to ``/control/smartCharge/homePage``, so the
+    role is declared per endpoint.
 
     ``session.guest_vins`` holds the first guess (from the vehicle list). The
     answer corrects it: on the one code that means "wrong userType" the
@@ -251,6 +252,9 @@ async def post_vehicle_json(
     If the cloud refuses it both ways the first error is raised, so a
     genuinely unsupported endpoint still reads as ``1001`` — and is asked
     only once per poll for the rest of the session.
+
+    ``owner_user_type`` is what an owner sends: ``"0"`` like the official app,
+    or ``None`` to leave the field out where only the guest side is verified.
     """
     guest = session.guest_vins.get(vin, False)
     try:
@@ -264,7 +268,7 @@ async def post_vehicle_json(
             vin=vin,
             not_supported_codes=not_supported_codes,
             extra_code_map=extra_code_map,
-            user_type=USER_TYPE_GUEST if guest else USER_TYPE_OWNER,
+            user_type=USER_TYPE_GUEST if guest else owner_user_type,
         )
     except BydSessionExpiredError:
         raise
@@ -272,8 +276,10 @@ async def post_vehicle_json(
         wrong_user_type = NOT_A_GUEST_CODE if guest else GUEST_NOT_DECLARED_CODE
         if first.code != wrong_user_type or (vin, endpoint) in session.user_type_settled:
             raise
-        # A request's random and timeStamp are single-use.
-        retry_ms = int(time.time() * 1000)
+        # A request's random and timeStamp are single-use, and like the first
+        # attempt the retry is signed on the server's clock.
+        offset_ms = int(getattr(transport, "server_time_offset_ms", 0) or 0)
+        retry_ms = int(time.time() * 1000) + offset_ms
         retry_inner = {**inner, "random": secrets.token_hex(16).upper(), "timeStamp": str(retry_ms)}
         try:
             decoded = await post_token_json(
@@ -286,7 +292,7 @@ async def post_vehicle_json(
                 vin=vin,
                 not_supported_codes=not_supported_codes,
                 extra_code_map=extra_code_map,
-                user_type=USER_TYPE_OWNER if guest else USER_TYPE_GUEST,
+                user_type=owner_user_type if guest else USER_TYPE_GUEST,
             )
         except BydSessionExpiredError:
             raise

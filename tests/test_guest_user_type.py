@@ -9,20 +9,25 @@ status, GPS and remote control to an account the car was shared with
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
+from itertools import count
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from pybyd._api import gps as gps_api
 from pybyd._api import hvac as hvac_api
+from pybyd._api import standby as standby_api
 from pybyd._api._common import build_inner_base, post_token_json, post_vehicle_json
 from pybyd._api._envelope import build_token_outer_envelope
-from pybyd._crypto.aes import aes_encrypt_hex
+from pybyd._crypto.aes import aes_decrypt_utf8, aes_encrypt_hex
 from pybyd._crypto.hashing import sha1_mixed
 from pybyd._crypto.signing import build_sign_string
 from pybyd.client import BydClient
 from pybyd.config import BydConfig
-from pybyd.exceptions import BydApiError, BydDataUnavailableError, BydEndpointNotSupportedError
+from pybyd.exceptions import BydApiError, BydDataUnavailableError, BydEndpointNotSupportedError, BydStandbyScheduleError
+from pybyd.models.standby import StandbyPlan, StandbyPlanCommand, StandbySchedule
 from pybyd.models.vehicle import Vehicle
 from pybyd.session import Session
 
@@ -54,6 +59,9 @@ class FakeCloud:
         self.answer = answer
         self.calls: list[dict[str, Any]] = []
 
+    def inner(self, index: int) -> dict[str, Any]:
+        return json.loads(aes_decrypt_utf8(self.calls[index]["encryData"], self._session.content_key()))
+
     async def post_secure(self, endpoint: str, outer: dict[str, Any]) -> dict[str, Any]:
         self.calls.append(outer)
         declared = outer.get("userType") == "1"
@@ -80,6 +88,29 @@ async def _post(session: Session, cloud: FakeCloud) -> Any:
         vin=VIN,
         not_supported_codes=frozenset({"1001"}),
     )
+
+
+async def _save_standby_plan(session: Session, cloud: FakeCloud) -> dict[str, Any]:
+    plan = StandbyPlan(plan_name="Morning", commands=[StandbyPlanCommand.climate(21)])
+    return await standby_api.save_standby_plan(
+        _config(), session, cloud, VIN, plan, StandbySchedule.off()  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(("guest", "user_type"), [(True, "1"), (False, None)])
+async def test_standby_save_declares_guest_role(guest: bool, user_type: str | None) -> None:
+    # a guest declares "1"; an owner keeps sending no userType on save
+    session = _session()
+    session.guest_vins[VIN] = guest
+    cloud = FakeCloud(session, guest=guest)
+    assert await _save_standby_plan(session, cloud) == {"ok": 1}
+    (outer,) = cloud.calls
+    assert outer.get("userType") == user_type
+    inner = cloud.inner(0)
+    assert "userType" not in inner
+    outer_fields = ("countryCode", "identifier", "imeiMD5", "language", "reqTimestamp", "userType")
+    fields = {**inner, **{key: outer[key] for key in outer_fields if key in outer}}
+    assert outer["sign"] == sha1_mixed(build_sign_string(fields, session.sign_key()))
 
 
 def test_user_type_is_signed() -> None:
@@ -121,42 +152,83 @@ async def test_owner_never_sends_user_type() -> None:
     assert [c.get("userType") for c in cloud.calls] == ["0"]
 
 
-async def test_unlisted_guest_is_corrected_by_the_answer() -> None:
+_POST_AND_OWNER_USER_TYPE = [(_post, "0"), (_save_standby_plan, None)]
+
+
+@pytest.mark.parametrize(("post", "owner"), _POST_AND_OWNER_USER_TYPE)
+async def test_unlisted_guest_is_corrected_by_the_answer(
+    post: Callable[[Session, FakeCloud], Awaitable[Any]], owner: str | None
+) -> None:
     session = _session()
     cloud = FakeCloud(session, guest=True)
-    assert await _post(session, cloud) == {"ok": 1}
-    assert [c.get("userType") for c in cloud.calls] == ["0", "1"]
+    with patch("pybyd._api._common.time") as clock:
+        clock.time.side_effect = count(1)
+        assert await post(session, cloud) == {"ok": 1}
+    assert [c.get("userType") for c in cloud.calls] == [owner, "1"]
     assert session.guest_vins[VIN] is True
-    # The retry is a new request, not a replay of the first one.
-    assert cloud.calls[0]["encryData"] != cloud.calls[1]["encryData"]
+    first, retry = cloud.inner(0), cloud.inner(1)
+    assert first.pop("random") != retry.pop("random")
+    assert int(first.pop("timeStamp")) < int(retry.pop("timeStamp"))
+    assert first == retry
 
     cloud.calls.clear()
-    await _post(session, cloud)
+    await post(session, cloud)
     assert [c.get("userType") for c in cloud.calls] == ["1"]
 
 
-async def test_wrongly_flagged_owner_is_corrected_by_the_answer() -> None:
+@pytest.mark.parametrize(("post", "owner"), _POST_AND_OWNER_USER_TYPE)
+async def test_wrongly_flagged_owner_is_corrected_by_the_answer(
+    post: Callable[[Session, FakeCloud], Awaitable[Any]], owner: str | None
+) -> None:
     session = _session()
     session.guest_vins[VIN] = True
     cloud = FakeCloud(session, guest=False)
-    assert await _post(session, cloud) == {"ok": 1}
-    assert [c.get("userType") for c in cloud.calls] == ["1", "0"]
+    assert await post(session, cloud) == {"ok": 1}
+    assert [c.get("userType") for c in cloud.calls] == ["1", owner]
+    assert ("userType" in cloud.calls[1]) is (owner is not None)
     assert session.guest_vins[VIN] is False
 
 
-async def test_unsupported_endpoint_still_reads_as_1001_and_is_asked_once_after() -> None:
+@pytest.mark.parametrize(("post", "owner"), _POST_AND_OWNER_USER_TYPE)
+async def test_unsupported_endpoint_still_reads_as_1001_and_is_asked_once_after(
+    post: Callable[[Session, FakeCloud], Awaitable[Any]], owner: str | None
+) -> None:
     session = _session()
     cloud = FakeCloud(session, guest=False, unsupported=True)
     with pytest.raises(BydEndpointNotSupportedError) as exc:
-        await _post(session, cloud)
+        await post(session, cloud)
     assert exc.value.code == "1001"
-    assert len(cloud.calls) == 2
+    assert [c.get("userType") for c in cloud.calls] == [owner, "1"]
     assert session.guest_vins.get(VIN, False) is False
 
     cloud.calls.clear()
     with pytest.raises(BydEndpointNotSupportedError):
-        await _post(session, cloud)
-    assert len(cloud.calls) == 1
+        await post(session, cloud)
+    assert [c.get("userType") for c in cloud.calls] == [owner]
+
+
+async def test_standby_save_corrects_role_on_schedule_error() -> None:
+    session = _session()
+    cloud = FakeCloud(session, guest=True, answer="6111")
+    with pytest.raises(BydStandbyScheduleError) as exc:
+        await _save_standby_plan(session, cloud)
+    assert exc.value.code == "6111"
+    assert [c.get("userType") for c in cloud.calls] == [None, "1"]
+    assert session.guest_vins[VIN] is True
+
+
+async def test_role_retry_is_signed_on_the_server_clock() -> None:
+    # the first attempt gets the server clock offset from post_token_json; the retry must too
+    session = _session()
+    cloud = FakeCloud(session, guest=True)
+    cloud.server_time_offset_ms = 90_000  # type: ignore[attr-defined]
+    with patch("pybyd._api._common.time") as clock:
+        clock.time.side_effect = count(1)
+        assert await _post(session, cloud) == {"ok": 1}
+    first, retry = cloud.calls
+    assert first["reqTimestamp"] == "92000"
+    assert retry["reqTimestamp"] == "93000"
+    assert cloud.inner(1)["timeStamp"] == "93000"
 
 
 async def test_retry_that_gets_past_the_check_reports_the_real_answer() -> None:
