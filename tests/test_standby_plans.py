@@ -186,10 +186,11 @@ def test_schedule_rejects_bad_values(kwargs: dict) -> None:
 
 async def test_list_sends_user_id() -> None:
     # without userId the cloud answers 1001, owner account or not
-    session = SimpleNamespace(user_id="42")
+    session = SimpleNamespace(user_id="42", guest_vins={"VIN": True})
     with patch.object(standby_api, "post_token_json", AsyncMock(return_value=[_PLAN])) as post:
         plans = await standby_api.fetch_standby_plans(_CONFIG, session, None, "VIN")  # type: ignore[arg-type]
     assert post.await_args.kwargs["inner"]["userId"] == "42"
+    assert post.await_args.kwargs.get("user_type") is None
     assert len(plans.plans) == 1
 
 
@@ -249,8 +250,11 @@ async def test_save_returns_skip_today_warning() -> None:
 async def test_save_maps_6111_to_schedule_error() -> None:
     # once inside 20 min: "at least 20 min from now and within the next 30 days" (#91)
     plan = StandbyPlanList.model_validate({"data": [_PLAN]}).plans[0]
-    with patch.object(standby_api, "post_token_json", AsyncMock(return_value={})) as post:
+    with patch.object(standby_api, "post_vehicle_json", AsyncMock(return_value={})) as post:
         await standby_api.save_standby_plan(_CONFIG, None, None, "VIN", plan, StandbySchedule.off())  # type: ignore[arg-type]
+    assert post.await_args.kwargs["endpoint"] == standby_api.SAVE_ENDPOINT
+    assert post.await_args.kwargs["vin"] == "VIN"
+    assert post.await_args.kwargs["not_supported_codes"] == standby_api.ENDPOINT_NOT_SUPPORTED_CODES
     code_map = post.await_args.kwargs["extra_code_map"]
     assert any("6111" in codes and exc is BydStandbyScheduleError for codes, exc in code_map.items())
 
