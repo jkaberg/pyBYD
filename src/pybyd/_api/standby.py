@@ -8,7 +8,11 @@ Endpoints:
   - /control/standby-vehicles/send         (run a plan now)
   - /control/standby-vehicles/send-result  (poll the run)
 
-``list`` answers ``1001`` unless the inner payload carries ``userId``.
+``save`` from a guest answers ``1001`` ("Service error") unless the signed
+outer ``userType`` is ``"1"``, so it goes through ``post_vehicle_json``;
+owners keep sending no ``userType`` there.  ``list``, ``delete`` and
+``setDefault`` work for a guest without it.  ``list`` answers ``1001``
+unless the inner payload carries ``userId``.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from pybyd._api._common import ENDPOINT_NOT_SUPPORTED_CODES, build_inner_base, post_token_json
+from pybyd._api._common import ENDPOINT_NOT_SUPPORTED_CODES, build_inner_base, post_token_json, post_vehicle_json
 from pybyd._transport import Transport
 from pybyd.config import BydConfig
 from pybyd.exceptions import BydStandbyScheduleError
@@ -159,7 +163,7 @@ async def save_standby_plan(
 ) -> dict[str, Any]:
     """POST ``save``.  The response only carries a ``message``, which can
     warn that a run less than 20 min ahead skips today."""
-    decoded = await post_token_json(
+    decoded = await post_vehicle_json(
         endpoint=SAVE_ENDPOINT,
         config=config,
         session=session,
@@ -168,6 +172,8 @@ async def save_standby_plan(
         vin=vin,
         not_supported_codes=ENDPOINT_NOT_SUPPORTED_CODES,
         extra_code_map={SCHEDULE_REFUSED_CODES: BydStandbyScheduleError},
+        # only the guest side is verified; owners keep sending no userType
+        owner_user_type=None,
     )
     return decoded if isinstance(decoded, dict) else {}
 
