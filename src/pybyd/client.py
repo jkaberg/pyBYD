@@ -171,6 +171,10 @@ class BydClient:
         self._guest_vins: dict[str, bool] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._mqtt_runtime: BydMqttRuntime | None = None
+        # Concurrent logins each started an MQTT runtime and the first was
+        # orphaned, refused by the broker forever (#116).
+        self._login_lock = asyncio.Lock()
+        self._session_lock = asyncio.Lock()
         self._mqtt_waiters: list[_MqttWaiter] = []
         self._mqtt_reauth_at: float = 0.0
         # Decrypt-triggered re-logins since the last decryptable payload.
@@ -259,6 +263,10 @@ class BydClient:
 
     async def login(self) -> None:
         """Authenticate against the BYD API and obtain session tokens."""
+        async with self._login_lock:
+            await self._login_locked()
+
+    async def _login_locked(self) -> None:
         transport = self._require_transport()
         for attempt in range(2):
             offset_ms = int(getattr(transport, "server_time_offset_ms", 0) or 0)
@@ -294,7 +302,10 @@ class BydClient:
         """Return an active session, re-authenticating if expired."""
         if self._session is not None and not self._session.is_expired:
             return self._session
-        await self.login()
+        async with self._session_lock:
+            # another caller may have logged in while we waited
+            if self._session is None or self._session.is_expired:
+                await self.login()
         assert self._session is not None  # noqa: S101
         return self._session
 
@@ -638,9 +649,9 @@ class BydClient:
                 loop=loop,
                 decrypt_key_hex=session.content_key(),
                 on_event=self._on_mqtt_event,
-                on_decrypt_error=self._schedule_mqtt_reauth,
-                on_connack_refused=self._on_mqtt_connack_refused,
-                on_connected=self._on_mqtt_connected,
+                on_decrypt_error=lambda: self._from_tracked(runtime, self._schedule_mqtt_reauth),
+                on_connack_refused=lambda n: self._from_tracked(runtime, self._on_mqtt_connack_refused, n),
+                on_connected=lambda: self._from_tracked(runtime, self._on_mqtt_connected),
                 keepalive=self._config.mqtt_keepalive,
                 logger=_logger,
             )
@@ -648,9 +659,27 @@ class BydClient:
             # TCP connect) so run it in an executor to avoid blocking
             # the asyncio event loop.
             await loop.run_in_executor(None, runtime.start, bootstrap)
+            if self._mqtt_runtime is not None:
+                # never drop a tracked runtime without stopping it
+                await loop.run_in_executor(None, runtime.stop)
+                return
             self._mqtt_runtime = runtime
         except Exception:
             _logger.debug("MQTT startup failed", exc_info=True)
+
+    def _from_tracked(self, runtime: BydMqttRuntime, callback: Callable[..., None], *args: Any) -> None:
+        """Run an MQTT callback unless it comes from a runtime we no longer track.
+
+        Before ``start()`` returns nothing is tracked yet, so its callbacks
+        pass. A runtime replaced by another is stopped instead, so its
+        refusals cannot drive re-logins (#116).
+        """
+        current = self._mqtt_runtime
+        if current is not None and current is not runtime:
+            _logger.info("MQTT callback from an untracked runtime, stopping it")
+            (self._loop or asyncio.get_running_loop()).run_in_executor(None, runtime.stop)
+            return
+        callback(*args)
 
     def _stop_mqtt(self) -> None:
         runtime = self._mqtt_runtime
