@@ -290,19 +290,19 @@ class TestApplyRealtimeZeroDropGating:
         assert getattr(filtered, field_name) == incoming_value
 
 
-class TestApplyRealtimeLockZeroDrop:
-    """Door lock fields now follow the same zero-drop policy as numeric fields."""
+_LOCK_FIELDS = [
+    "left_front_door_lock",
+    "right_front_door_lock",
+    "left_rear_door_lock",
+    "right_rear_door_lock",
+    "sliding_door_lock",
+]
 
-    @pytest.mark.parametrize(
-        "field_name",
-        [
-            "left_front_door_lock",
-            "right_front_door_lock",
-            "left_rear_door_lock",
-            "right_rear_door_lock",
-            "sliding_door_lock",
-        ],
-    )
+
+class TestApplyRealtimeLockZeroClear:
+    """A placeholder 0 on a lock field clears it to ``None`` instead of pinning the previous value."""
+
+    @pytest.mark.parametrize("field_name", _LOCK_FIELDS)
     def test_missing_incoming_lock_is_not_preserved(self, field_name: str) -> None:
         previous = VehicleRealtimeData.model_validate({field_name: LockState.LOCKED})
         incoming = VehicleRealtimeData.model_validate({})
@@ -311,34 +311,17 @@ class TestApplyRealtimeLockZeroDrop:
 
         assert getattr(filtered, field_name) is None
 
-    @pytest.mark.parametrize(
-        "field_name",
-        [
-            "left_front_door_lock",
-            "right_front_door_lock",
-            "left_rear_door_lock",
-            "right_rear_door_lock",
-            "sliding_door_lock",
-        ],
-    )
-    def test_unavailable_incoming_lock_keeps_previous(self, field_name: str) -> None:
-        previous = VehicleRealtimeData.model_validate({field_name: LockState.LOCKED})
-        incoming = VehicleRealtimeData.model_validate({field_name: LockState.UNAVAILABLE})
+    @pytest.mark.parametrize("previous_value", [LockState.LOCKED, LockState.UNLOCKED])
+    @pytest.mark.parametrize("field_name", _LOCK_FIELDS)
+    def test_unavailable_incoming_lock_clears_previous(self, field_name: str, previous_value: LockState) -> None:
+        previous = VehicleRealtimeData.model_validate({field_name: previous_value})
+        incoming = VehicleRealtimeData.model_validate({field_name: 0})
 
         filtered = apply_realtime_filters(previous, incoming)
 
-        assert getattr(filtered, field_name) == LockState.LOCKED
+        assert getattr(filtered, field_name) is None
 
-    @pytest.mark.parametrize(
-        "field_name",
-        [
-            "left_front_door_lock",
-            "right_front_door_lock",
-            "left_rear_door_lock",
-            "right_rear_door_lock",
-            "sliding_door_lock",
-        ],
-    )
+    @pytest.mark.parametrize("field_name", _LOCK_FIELDS)
     def test_unavailable_incoming_lock_without_previous_dropped(self, field_name: str) -> None:
         incoming = VehicleRealtimeData.model_validate({field_name: LockState.UNAVAILABLE})
 
@@ -347,22 +330,48 @@ class TestApplyRealtimeLockZeroDrop:
         assert getattr(filtered, field_name) is None
 
     @pytest.mark.parametrize(
-        "field_name",
-        [
-            "left_front_door_lock",
-            "right_front_door_lock",
-            "left_rear_door_lock",
-            "right_rear_door_lock",
-            "sliding_door_lock",
-        ],
+        "previous_value,incoming_value",
+        [(LockState.LOCKED, LockState.UNLOCKED), (LockState.UNLOCKED, LockState.LOCKED)],
     )
-    def test_authoritative_incoming_lock_replaces_previous(self, field_name: str) -> None:
-        previous = VehicleRealtimeData.model_validate({field_name: LockState.LOCKED})
-        incoming = VehicleRealtimeData.model_validate({field_name: LockState.UNLOCKED})
+    @pytest.mark.parametrize("field_name", _LOCK_FIELDS)
+    def test_authoritative_incoming_lock_replaces_previous(
+        self,
+        field_name: str,
+        previous_value: LockState,
+        incoming_value: LockState,
+    ) -> None:
+        previous = VehicleRealtimeData.model_validate({field_name: previous_value})
+        incoming = VehicleRealtimeData.model_validate({field_name: incoming_value})
 
         filtered = apply_realtime_filters(previous, incoming)
 
-        assert getattr(filtered, field_name) == LockState.UNLOCKED
+        assert getattr(filtered, field_name) == incoming_value
+
+    def test_parked_placeholder_after_unlocked_reports_unknown_lock_state(self) -> None:
+        """Captured shape: all four locks 0 after a real UNLOCKED reading."""
+        previous = VehicleRealtimeData.model_validate(
+            {
+                "leftFrontDoorLock": 1,
+                "rightFrontDoorLock": 1,
+                "leftRearDoorLock": 1,
+                "rightRearDoorLock": 1,
+            }
+        )
+        assert previous.is_locked is False
+        incoming = VehicleRealtimeData.model_validate(
+            {
+                "leftFrontDoorLock": 0,
+                "rightFrontDoorLock": 0,
+                "leftRearDoorLock": 0,
+                "rightRearDoorLock": 0,
+                "onlineState": 1,
+                "time": 1797200108,
+            }
+        )
+
+        filtered = apply_realtime_filters(previous, incoming)
+
+        assert filtered.is_locked is None
 
 
 class TestApplyRealtimePreserveWhenNone:

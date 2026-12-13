@@ -91,6 +91,26 @@ async def test_state_engine_patch_realtime_preserves_existing_fields_and_merges_
 
 
 @pytest.mark.asyncio
+async def test_state_engine_patch_realtime_clears_door_locks_on_placeholder_zero() -> None:
+    engine = VehicleStateEngine("VIN123", Vehicle.model_validate({"vin": "VIN123"}))
+    await engine.update_realtime(
+        VehicleRealtimeData.model_validate({"leftFrontDoorLock": 1, "rightFrontDoorLock": 1, "elecPercent": 75})
+    )
+    assert engine.snapshot.realtime is not None
+    assert engine.snapshot.realtime.is_locked is False
+
+    flat = flatten_vehicle_status_push({"doorStatusDto": {"leftFrontDoorLock": 0, "rightFrontDoorLock": 0}})
+    await engine.patch_realtime(VehicleRealtimeData.model_validate(flat))
+
+    snap = engine.snapshot
+    assert snap.realtime is not None
+    assert snap.realtime.left_front_door_lock is None
+    assert snap.realtime.right_front_door_lock is None
+    assert snap.realtime.is_locked is None
+    assert snap.realtime.elec_percent == 75
+
+
+@pytest.mark.asyncio
 async def test_state_engine_patch_skips_uninitialized_base_and_patches_hvac_charging() -> None:
     callbacks: list[int] = []
     engine = VehicleStateEngine(
