@@ -54,11 +54,6 @@ _GPS_NULL_ISLAND_THRESHOLD: float = 0.1
 _MISSING: object = object()
 
 _ZERO_DROP_FIELD_NAMES: tuple[str, ...] = (
-    "left_front_door_lock",
-    "right_front_door_lock",
-    "left_rear_door_lock",
-    "right_rear_door_lock",
-    "sliding_door_lock",
     "elec_percent",
     "left_front_tire_pressure",
     "right_front_tire_pressure",
@@ -71,6 +66,18 @@ _ZERO_DROP_FIELD_NAMES: tuple[str, ...] = (
     "total_mileage_v2",
     "oil_endurance",
     "oil_percent",
+)
+
+# Lock fields where BYD sends 0 (``LockState.UNAVAILABLE``) with a fresh
+# timestamp whenever the vehicle is parked or asleep. Pinning the previous
+# value over it would report a stale lock state (e.g. unlocked) for days, so
+# the placeholder clears the field to ``None`` (unknown) instead.
+_CLEAR_ZERO_FIELD_NAMES: tuple[str, ...] = (
+    "left_front_door_lock",
+    "right_front_door_lock",
+    "left_rear_door_lock",
+    "right_rear_door_lock",
+    "sliding_door_lock",
 )
 
 # Energy consumption fields where the HTTP /getEnergyConsumption endpoint
@@ -150,6 +157,18 @@ def _drop_zero_value_filter(
     return _MISSING
 
 
+def _clear_zero_value_filter(
+    _: str,
+    __: Any,
+    incoming_value: Any,
+    incoming_present: bool,
+) -> Any | object:
+    """Clear zero-valued incoming telemetry to ``None`` instead of keeping previous value."""
+    if incoming_present and incoming_value == 0:
+        return None
+    return _MISSING
+
+
 def _preserve_when_none_filter(
     _: str,
     previous_value: Any,
@@ -166,6 +185,7 @@ def _preserve_when_none_filter(
 
 _REALTIME_FIELD_FILTERS: dict[str, tuple[RealtimeFieldFilter, ...]] = {
     **{field_name: (_drop_zero_value_filter,) for field_name in _ZERO_DROP_FIELD_NAMES},
+    **{field_name: (_clear_zero_value_filter,) for field_name in _CLEAR_ZERO_FIELD_NAMES},
     **{field_name: (_preserve_when_none_filter,) for field_name in _PRESERVE_WHEN_NONE_FIELD_NAMES},
 }
 
@@ -276,7 +296,8 @@ def apply_realtime_filters(
     """Apply all realtime filtering rules in one place.
 
     Rules currently include:
-    - selected realtime zero-drop gating (doors/locks, SOC/range/tire pressure/odometer).
+    - selected realtime zero-drop gating (SOC/range/tire pressure/odometer).
+    - door-lock placeholder zeros cleared to ``None`` rather than pinned.
     - cross-field guard preserving ``tire_press_unit`` when all four
       tire pressures on the incoming payload read zero.
     - cross-field guard carrying the per-leg split of each preserved
