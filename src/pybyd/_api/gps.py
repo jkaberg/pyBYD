@@ -25,8 +25,15 @@ GPS_PERMISSION_DENIED_CODES: frozenset[str] = frozenset({"8002"})
 
 
 def is_gps_info_ready(gps_info: dict[str, Any]) -> bool:
-    """Check if GPS data has meaningful content."""
-    return bool(gps_info) and set(gps_info.keys()) != {"requestSerial"}
+    """Check if GPS data has meaningful content.
+
+    ``res`` 1 means the car has not answered yet: the result endpoint then
+    returns a zero placeholder (timestamp 0, lat/lon 0) that must not end
+    the poll ladder.
+    """
+    if not gps_info or set(gps_info.keys()) == {"requestSerial"}:
+        return False
+    return str(gps_info.get("res", "")) != "1"
 
 
 async def fetch_gps_endpoint(
