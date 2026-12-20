@@ -391,6 +391,8 @@ class ClimateStartParams(ControlParams):
     air_accuracy: int = Field(default=1, ge=0)
     air_conditioning_mode: int = Field(default=1, ge=0)
     wind_level: int | None = Field(default=None, ge=0)
+    wind_mode: int | None = Field(default=None, ge=0)
+    """Airflow direction (see :class:`~pybyd.models.hvac.HvacWindMode`), omitted if ``None``."""
 
     air_set: str | None = Field(default=None, exclude=True)
     """OPENAIR operation: ``None`` = start, ``"14"`` = adjust the setpoint of a running session."""
@@ -443,9 +445,6 @@ class ClimateScheduleParams(ClimateStartParams):
 
     ac_switch: int = Field(default=0, ge=0, le=1)
     """A/C switch (0=off, 1=on).  Usually 0 for schedule creation."""
-
-    wind_mode: int | None = Field(default=None, ge=0)
-    """Fan mode (only included on create)."""
 
 
 class SeatClimateParams(ControlParams):

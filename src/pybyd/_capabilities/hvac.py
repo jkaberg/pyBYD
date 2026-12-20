@@ -8,7 +8,12 @@ from pybyd._constants import DEFAULT_TEMP_OFFSET_C, minutes_to_time_span
 from pybyd._state_engine import ProjectionSpec
 from pybyd.exceptions import BydEndpointNotSupportedError, BydError
 from pybyd.models.control import ClimateScheduleParams, ClimateStartParams
-from pybyd.models.hvac import HvacOverallStatus, HvacWindPosition
+from pybyd.models.hvac import (
+    AirConditioningMode,
+    HvacOverallStatus,
+    HvacWindMode,
+    HvacWindPosition,
+)
 from pybyd.models.realtime import AirCirculationMode, SeatHeatVentState, StearingWheelHeat
 
 if TYPE_CHECKING:
@@ -87,7 +92,10 @@ class HvacCapability:
             otherwise recirculate (the BYD app's default).
         fan_level
             Fan speed ``1``-``7``.  ``None`` keeps the current speed while
-            climate is running, otherwise lets the car pick.
+            climate is running, otherwise lets the car pick.  A level is
+            sent in manual A/C mode, as some cars ignore it in auto; air
+            then goes to face and feet, unless a running manual session
+            already uses other vents.
 
         While climate is running and only the temperature changes, the
         command is sent as a setpoint adjustment, so the running session
@@ -111,6 +119,8 @@ class HvacCapability:
         # OPENAIR resends every setting, so a setpoint change on a running
         # session would otherwise reset recirculation and fan speed (#64).
         air_set: str | None = None
+        manual = fan_level is not None
+        wind_mode = HvacWindMode.FACE_FOOT
         if hvac is not None and hvac.status == HvacOverallStatus.ON:
             current_cycle = (
                 int(hvac.cycle_choice)
@@ -126,12 +136,22 @@ class HvacCapability:
             # session and its auto-off timer, as the app does (#20).
             if cycle_mode in (None, current_cycle) and fan_level in (None, current_fan):
                 air_set = "14"
+            # A restart must not drop a manual session back to auto.  The
+            # vents of an auto session were picked by the car, so only a
+            # manual session's are kept.
+            if hvac.air_conditioning_mode == AirConditioningMode.MANUAL:
+                manual = True
+                if hvac.wind_mode is not None and hvac.wind_mode >= HvacWindMode.FACE:
+                    wind_mode = hvac.wind_mode
             if cycle_mode is None:
                 cycle_mode = current_cycle
             if fan_level is None:
                 fan_level = current_fan
         if cycle_mode is None:
             cycle_mode = 2
+        # Manual mode without a level would leave the fan at its lowest.
+        manual = manual and fan_level is not None
+        ac_mode = AirConditioningMode.MANUAL if manual else AirConditioningMode.AUTO
 
         params = ClimateStartParams(
             temperature=temperature,
@@ -139,6 +159,8 @@ class HvacCapability:
             temp_offset=temp_offset,
             cycle_mode=cycle_mode,
             wind_level=fan_level,
+            air_conditioning_mode=ac_mode,
+            wind_mode=wind_mode if manual else None,
             air_set=air_set,
         )
         specs = [
@@ -147,6 +169,9 @@ class HvacCapability:
         ]
         if fan_level is not None:
             specs.append(ProjectionSpec("hvac", "wind_position", HvacWindPosition(fan_level)))
+        if manual:
+            specs.append(ProjectionSpec("hvac", "air_conditioning_mode", AirConditioningMode.MANUAL))
+            specs.append(ProjectionSpec("hvac", "wind_mode", wind_mode))
 
         async def _cmd() -> Any:
             return await self._start_fn(self._vin, params=params)
