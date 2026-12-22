@@ -142,7 +142,9 @@ class HvacCapability:
         needs_manual = wind_mode is not None or compressor is False
         manual = fan_level is not None or needs_manual
         vents = HvacWindMode.FACE_FOOT if wind_mode is None else HvacWindMode(wind_mode)
-        ac_off = compressor is False
+        ac_switch: AcSwitch | None = None
+        if compressor is not None:
+            ac_switch = AcSwitch.ON if compressor else AcSwitch.OFF
         if hvac is not None and hvac.status == HvacOverallStatus.ON:
             current_cycle = (
                 int(hvac.cycle_choice)
@@ -170,9 +172,9 @@ class HvacCapability:
                 manual = True
                 if wind_mode is None and hvac.wind_mode is not None and hvac.wind_mode >= HvacWindMode.FACE:
                     vents = hvac.wind_mode
-                # Without acSwitch the car turns the compressor back on.
+                # A new start without acSwitch turns the compressor on.
                 if compressor is None and hvac.is_compressor_on is False:
-                    ac_off = True
+                    ac_switch = AcSwitch.OFF
             if cycle_mode is None:
                 cycle_mode = current_cycle
             if fan_level is None:
@@ -183,6 +185,8 @@ class HvacCapability:
             fan_level = _MANUAL_FAN_LEVEL
         # Manual mode without a level would leave the fan at its lowest.
         manual = manual and fan_level is not None
+        if ac_switch == AcSwitch.OFF and not manual:
+            ac_switch = None
         ac_mode = AirConditioningMode.MANUAL if manual else AirConditioningMode.AUTO
 
         params = ClimateStartParams(
@@ -193,7 +197,7 @@ class HvacCapability:
             wind_level=fan_level,
             air_conditioning_mode=ac_mode,
             wind_mode=vents if manual else None,
-            ac_switch=AcSwitch.OFF if manual and ac_off else None,
+            ac_switch=ac_switch,
             air_set=air_set,
         )
         specs = [
