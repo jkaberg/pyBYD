@@ -9,6 +9,7 @@ from pybyd._state_engine import ProjectionSpec
 from pybyd.exceptions import BydEndpointNotSupportedError, BydError
 from pybyd.models.control import ClimateScheduleParams, ClimateStartParams
 from pybyd.models.hvac import (
+    AcSwitch,
     AirConditioningMode,
     HvacOverallStatus,
     HvacWindMode,
@@ -20,6 +21,10 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from pybyd._state_engine import VehicleSnapshot
+
+
+# Manual mode needs a fan level, without one the fan stays at its lowest.
+_MANUAL_FAN_LEVEL = 3
 
 
 class HvacCapability:
@@ -76,6 +81,8 @@ class HvacCapability:
         duration: int = 20,
         cycle_mode: int | None = None,
         fan_level: int | None = None,
+        wind_mode: int | None = None,
+        compressor: bool | None = None,
     ) -> None:
         """Start climate control, or change the settings of a running session.
 
@@ -96,6 +103,17 @@ class HvacCapability:
             sent in manual A/C mode, as some cars ignore it in auto; air
             then goes to face and feet, unless a running manual session
             already uses other vents.
+        wind_mode
+            Vents to use, ``1``-``5`` (see
+            :class:`~pybyd.models.hvac.HvacWindMode`).  Sent in manual
+            mode.  ``None`` keeps the vents of a running manual session.
+        compressor
+            ``False`` runs the fan only, sent in manual mode.  ``True``
+            turns the A/C back on.  ``None`` keeps the setting of a
+            running manual session, otherwise the car turns it on.
+
+        ``wind_mode`` and ``compressor`` are only confirmed on a Dolphin
+        Surf.  Both use fan level 3 when no level is given or reported.
 
         While climate is running and only the temperature changes, the
         command is sent as a setpoint adjustment, so the running session
@@ -104,6 +122,8 @@ class HvacCapability:
         self._ensure_available()
         if fan_level is not None and not 1 <= fan_level <= 7:
             raise ValueError(f"fan_level must be 1-7, got {fan_level}")
+        if wind_mode is not None and not 1 <= wind_mode <= 5:
+            raise ValueError(f"wind_mode must be 1-5, got {wind_mode}")
         time_span = minutes_to_time_span(duration)
 
         hvac = self._get_state().hvac if self._get_state is not None else None
@@ -119,8 +139,10 @@ class HvacCapability:
         # OPENAIR resends every setting, so a setpoint change on a running
         # session would otherwise reset recirculation and fan speed (#64).
         air_set: str | None = None
-        manual = fan_level is not None
-        wind_mode = HvacWindMode.FACE_FOOT
+        needs_manual = wind_mode is not None or compressor is False
+        manual = fan_level is not None or needs_manual
+        vents = HvacWindMode.FACE_FOOT if wind_mode is None else HvacWindMode(wind_mode)
+        ac_off = compressor is False
         if hvac is not None and hvac.status == HvacOverallStatus.ON:
             current_cycle = (
                 int(hvac.cycle_choice)
@@ -134,21 +156,31 @@ class HvacCapability:
             )
             # airSet "14" adjusts only the setpoint; null restarts the
             # session and its auto-off timer, as the app does (#20).
-            if cycle_mode in (None, current_cycle) and fan_level in (None, current_fan):
+            if (
+                cycle_mode in (None, current_cycle)
+                and fan_level in (None, current_fan)
+                and wind_mode in (None, hvac.wind_mode)
+                and compressor in (None, hvac.is_compressor_on)
+            ):
                 air_set = "14"
             # A restart must not drop a manual session back to auto.  The
             # vents of an auto session were picked by the car, so only a
             # manual session's are kept.
             if hvac.air_conditioning_mode == AirConditioningMode.MANUAL:
                 manual = True
-                if hvac.wind_mode is not None and hvac.wind_mode >= HvacWindMode.FACE:
-                    wind_mode = hvac.wind_mode
+                if wind_mode is None and hvac.wind_mode is not None and hvac.wind_mode >= HvacWindMode.FACE:
+                    vents = hvac.wind_mode
+                # Without acSwitch the car turns the compressor back on.
+                if compressor is None and hvac.is_compressor_on is False:
+                    ac_off = True
             if cycle_mode is None:
                 cycle_mode = current_cycle
             if fan_level is None:
                 fan_level = current_fan
         if cycle_mode is None:
             cycle_mode = 2
+        if needs_manual and fan_level is None:
+            fan_level = _MANUAL_FAN_LEVEL
         # Manual mode without a level would leave the fan at its lowest.
         manual = manual and fan_level is not None
         ac_mode = AirConditioningMode.MANUAL if manual else AirConditioningMode.AUTO
@@ -160,7 +192,8 @@ class HvacCapability:
             cycle_mode=cycle_mode,
             wind_level=fan_level,
             air_conditioning_mode=ac_mode,
-            wind_mode=wind_mode if manual else None,
+            wind_mode=vents if manual else None,
+            ac_switch=AcSwitch.OFF if manual and ac_off else None,
             air_set=air_set,
         )
         specs = [
@@ -173,7 +206,9 @@ class HvacCapability:
             specs.append(ProjectionSpec("hvac", "wind_position", HvacWindPosition(fan_level)))
         if manual:
             specs.append(ProjectionSpec("hvac", "air_conditioning_mode", AirConditioningMode.MANUAL))
-            specs.append(ProjectionSpec("hvac", "wind_mode", wind_mode))
+            specs.append(ProjectionSpec("hvac", "wind_mode", vents))
+        if compressor is not None:
+            specs.append(ProjectionSpec("hvac", "ac_switch", AcSwitch.ON if compressor else AcSwitch.OFF))
 
         async def _cmd() -> Any:
             return await self._start_fn(self._vin, params=params)
