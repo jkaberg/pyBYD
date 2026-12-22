@@ -237,6 +237,25 @@ def _learn_info_match(
     return sorted(key for key in required_keys if (learn_info.get(key) or 0) > 0)
 
 
+_TRUNK_COMMAND_FUNCTION_NOS: frozenset[str] = frozenset({"1020", "1021"})
+
+
+def with_trunk_fallback(function_nos: set[str], learn_info: Mapping[str, int] | None) -> set[str]:
+    """Add the trunk command functionNos for cars that only declare the trunk itself.
+
+    A Song Plus DM-i (BR) opens and closes its trunk remotely but lists
+    neither ``1020`` nor ``1021``, only the ``10020003`` trunk node and
+    ``trunkLearnInfo: 1`` (hass-byd-vehicle#271).  The node alone is not
+    enough, it's also there for the read-only trunk state.  A car that lists
+    either command is taken at its word.
+    """
+    if function_nos & _TRUNK_COMMAND_FUNCTION_NOS or "10020003" not in function_nos:
+        return function_nos
+    if not _learn_info_match(learn_info, ["trunkLearnInfo"]):
+        return function_nos
+    return function_nos | _TRUNK_COMMAND_FUNCTION_NOS
+
+
 def command_gate_rules() -> tuple[CommandGateRule, ...]:
     """Return canonical command gate rules."""
     return _COMMAND_GATE_RULES
@@ -387,7 +406,7 @@ def evaluate_all_command_gates(
     guest_permissions: frozenset[str] | None = None,
 ) -> list[CommandGateVerdict]:
     """Evaluate all canonical gates for reporting and diagnostics."""
-    function_nos = set(capabilities.function_nos)
+    function_nos = with_trunk_fallback(set(capabilities.function_nos), learn_info)
     return [
         _evaluate_rule(
             rule,
@@ -417,7 +436,7 @@ def evaluate_command_gate(
     Optional — rules without ``required_learn_info_keys`` ignore it, so
     existing callers keep working unchanged.
     """
-    function_nos = set(capabilities.function_nos)
+    function_nos = with_trunk_fallback(set(capabilities.function_nos), learn_info)
     command_rules = [rule for rule in _COMMAND_GATE_RULES if rule.command == command]
 
     if command == RemoteCommand.SEAT_CLIMATE:

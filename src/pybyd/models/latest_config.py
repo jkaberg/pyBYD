@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from pydantic import Field
 
 from pybyd.models._base import BydBaseModel
-from pybyd.models.command_gating import known_command_function_nos
+from pybyd.models.command_gating import known_command_function_nos, with_trunk_fallback
 
 _NON_ALNUM_RE = re.compile(r"[^A-Z0-9]")
 
@@ -260,11 +261,20 @@ class VehicleCapabilities(BydBaseModel):
     unknown_function_nos: list[str] = Field(default_factory=list)
 
     @classmethod
-    def from_latest_config(cls, vin: str, latest: VehicleLatestConfig) -> VehicleCapabilities:
+    def from_latest_config(
+        cls,
+        vin: str,
+        latest: VehicleLatestConfig,
+        *,
+        learn_info: Mapping[str, int] | None = None,
+    ) -> VehicleCapabilities:
         """Build normalized capability flags from a latest-config payload.
 
         Notes:
-        - Capability booleans are derived from `functionNo` only.
+        - Capability booleans are derived from `functionNo` only, except the
+          trunk commands, which can fall back to `learn_info`
+          (`vehicleFunLearnInfo`), see `with_trunk_fallback`.
+        - `function_nos` is always what the car declares, without the fallback.
         - `unknown_function_nos` is computed against `registered_latest_config_function_nos()`.
         - Capability flags are populated from :data:`FEATURE_REGISTRY` so
           adding a new feature requires changing one place.
@@ -284,8 +294,10 @@ class VehicleCapabilities(BydBaseModel):
 
         unknown_function_nos = sorted(function_nos - known_function_nos)
 
+        effective_function_nos = with_trunk_fallback(function_nos, learn_info)
+
         def require(required_function_nos: tuple[str, ...] | list[str]) -> bool:
-            return any(function_no in function_nos for function_no in required_function_nos)
+            return any(function_no in effective_function_nos for function_no in required_function_nos)
 
         # Drive every flag from the registry so the spec stays the
         # single source of truth.
