@@ -167,6 +167,8 @@ class HvacCapability:
             ProjectionSpec("hvac", "status", HvacOverallStatus.ON),
             ProjectionSpec("hvac", "main_setting_temp_new", temperature),
         ]
+        if cycle_mode in (AirCirculationMode.EXTERNAL, AirCirculationMode.INTERNAL):
+            specs.append(ProjectionSpec("hvac", "cycle_choice", AirCirculationMode(cycle_mode)))
         if fan_level is not None:
             specs.append(ProjectionSpec("hvac", "wind_position", HvacWindPosition(fan_level)))
         if manual:
