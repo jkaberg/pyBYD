@@ -1439,7 +1439,8 @@ class BydClient:
 
         try:
             latest = await self.get_latest_config(vin)
-            caps = VehicleCapabilities.from_latest_config(vin, latest)
+            learn_info = await self._vehicle_fun_learn_info_for(vin)
+            caps = VehicleCapabilities.from_latest_config(vin, latest, learn_info=learn_info)
         except Exception:
             _logger.debug("Failed to build capabilities for vin=%s", vin, exc_info=True)
             caps = VehicleCapabilities.unknown(vin, reason="fetch_error")
@@ -1859,7 +1860,8 @@ class BydClient:
         """Open (release) the trunk remotely.
 
         Maps to ``commandType=OPENTRUNK`` and gated by functionNo ``1020``
-        (code ``OPENTRUNK``) in Latest Config.
+        (code ``OPENTRUNK``) in Latest Config, or by the trunk learn info on
+        cars that list neither trunk command.
         """
         pwd = self._require_command_pwd(command_pwd)
         return await self._remote_control(vin, RemoteCommand.OPEN_TRUNK, command_pwd=pwd)
@@ -1873,7 +1875,8 @@ class BydClient:
         """Close (lower) the trunk remotely.
 
         Maps to ``commandType=CLOSETRUNK`` and gated by functionNo ``1021``
-        (code ``CLOSETRUNK``) in Latest Config.
+        (code ``CLOSETRUNK``) in Latest Config, or by the trunk learn info on
+        cars that list neither trunk command.
         """
         pwd = self._require_command_pwd(command_pwd)
         return await self._remote_control(vin, RemoteCommand.CLOSE_TRUNK, command_pwd=pwd)
