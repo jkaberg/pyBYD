@@ -38,3 +38,11 @@ def test_vehicle_fun_learn_info_defaults_to_empty_dict():
     """Missing field doesn't break model construction."""
     vehicle = Vehicle.model_validate({"vin": "TESTV1N0000000000"})
     assert vehicle.vehicle_fun_learn_info == {}
+
+
+def test_vehicle_fun_learn_info_ignores_non_flag_values():
+    """BYD added ``"musics": "[]"`` among the integer flags."""
+    learn_info = {"trunkLearnInfo": 1, "batteryHeating": "0", "musics": "[]", "other": None}
+    vehicle = Vehicle.model_validate({"vin": "TESTV1N0000000000", "vehicleFunLearnInfo": learn_info})
+    assert vehicle.vehicle_fun_learn_info == {"trunkLearnInfo": 1, "batteryHeating": 0}
+    assert vehicle.raw["vehicleFunLearnInfo"]["musics"] == "[]"

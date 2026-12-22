@@ -8,8 +8,10 @@ import logging
 import pytest
 
 from pybyd._api._common import decode_respond_data
-from pybyd._api.login import _APP_NAME, _clean_app_version, build_login_request
-from pybyd._crypto.aes import aes_encrypt_hex
+from pybyd._api.login import build_login_request
+from pybyd._crypto.aes import aes_decrypt_utf8, aes_encrypt_hex
+from pybyd._crypto.hashing import compute_checkcode, md5_hex, pwd_login_key, sha1_mixed
+from pybyd._crypto.signing import build_sign_string
 from pybyd._redact import redact_for_log
 from pybyd.config import BydConfig
 from pybyd.models.hvac import HvacStatus
@@ -72,23 +74,16 @@ def test_identifier_type_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.identifier_type == "1"
 
 
-@pytest.mark.parametrize(
-    ("raw_version", "expected"),
-    [
-        ("0.0.84", "0.0.84"),
-        ("0.0.74.dev0+gf60e6cbe6.d20260814", "0.0.74"),
-        ("0.0.84.post1", "0.0.84"),
-        ("0+local", "0"),
-        ("unknown", "0.0.0"),
-    ],
-)
-def test_clean_app_version_strips_dev_suffixes(raw_version: str, expected: str) -> None:
-    assert _clean_app_version(raw_version) == expected
-
-
-def test_login_app_name_has_no_dev_suffix() -> None:
+def test_login_omits_app_name() -> None:
+    """BYD answers 1033 when the login carries pyBYD's ``appName``."""
     config = BydConfig(username="user@example.com", password="pw")
-    app_name = build_login_request(config, 0)["appName"]
-    assert app_name == _APP_NAME
-    assert ".dev" not in app_name
-    assert app_name.count("+") == 1
+    request = build_login_request(config, 0)
+    assert "appName" not in request
+
+    # the signature has to cover exactly the fields that are sent
+    inner = json.loads(aes_decrypt_utf8(request["encryData"], pwd_login_key("pw")))
+    outer_keys = ("countryCode", "functionType", "identifier", "identifierType", "language", "reqTimestamp")
+    signed = {**inner, **{key: request[key] for key in outer_keys}}
+    assert request["sign"] == sha1_mixed(build_sign_string(signed, md5_hex("pw")))
+    unchecked = {key: value for key, value in request.items() if key != "checkcode"}
+    assert request["checkcode"] == compute_checkcode(unchecked)
