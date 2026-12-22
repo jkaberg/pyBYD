@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from pybyd.models._base import BydBaseModel, BydEnum, BydTimestamp
+
+
+def _is_flag(value: Any) -> bool:
+    """Whether *value* is an integer or an integer string."""
+    if isinstance(value, int):
+        return True
+    try:
+        int(str(value))
+    except ValueError:
+        return False
+    return True
 
 
 class EnergyType(BydEnum):
@@ -102,6 +113,14 @@ class Vehicle(BydBaseModel):
     # Used by command_gating as a fine-grained second gate alongside
     # the coarser ``functionNo`` list — see Issue #47.
     vehicle_fun_learn_info: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("vehicle_fun_learn_info", mode="before")
+    @classmethod
+    def _keep_integer_flags(cls, value: Any) -> Any:
+        # BYD mixes in non-flags such as ``"musics": "[]"``, one of those must not fail the whole vehicle
+        if not isinstance(value, dict):
+            return value
+        return {key: flag for key, flag in value.items() if _is_flag(flag)}
 
     @property
     def is_shared(self) -> bool:

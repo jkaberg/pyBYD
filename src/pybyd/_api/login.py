@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import secrets
 import time
 from typing import Any
@@ -19,20 +18,10 @@ from pybyd._crypto.hashing import compute_checkcode, md5_hex, pwd_login_key, sha
 from pybyd._crypto.signing import build_sign_string
 from pybyd._redact import redact_for_log
 from pybyd._transport import Transport
-from pybyd._version import __version__ as _pybyd_version
 from pybyd.config import BydConfig
 from pybyd.exceptions import BydAuthenticationError, BydServerTimeError
 from pybyd.models.token import AuthToken
 from pybyd.session import Session
-
-
-def _clean_app_version(version: str) -> str:
-    """Strip PEP 440 dev/local suffixes so BYD accepts ``appName``."""
-    match = re.match(r"^\d+(?:\.\d+){0,2}", version)
-    return match.group(0) if match else "0.0.0"
-
-
-_APP_NAME = f"pyBYD+{_clean_app_version(_pybyd_version)}"
 
 _logger = logging.getLogger(__name__)
 
@@ -96,7 +85,6 @@ def build_login_request(config: BydConfig, now_ms: int) -> dict[str, Any]:
     password_md5 = md5_hex(config.password)
     sign_fields: dict[str, str] = {
         **inner,
-        "appName": _APP_NAME,
         "countryCode": config.country_code,
         "functionType": "pwdLogin",
         "identifier": config.username,
@@ -107,7 +95,6 @@ def build_login_request(config: BydConfig, now_ms: int) -> dict[str, Any]:
     sign = sha1_mixed(build_sign_string(sign_fields, password_md5))
 
     outer: dict[str, Any] = {
-        "appName": _APP_NAME,
         "countryCode": config.country_code,
         "encryData": encry_data,
         "functionType": "pwdLogin",
