@@ -90,7 +90,8 @@ async def test_compressor_off_and_on_again() -> None:
     assert sent[-1]["airSet"] == "14"
 
     await cap.start(temperature=23, duration=10, compressor=True)
-    assert "acSwitch" not in sent[-1]
+    assert sent[-1]["airConditioningMode"] == 2
+    assert sent[-1]["acSwitch"] == 2
     assert sent[-1]["airSet"] is None
     assert engine.snapshot.hvac.is_compressor_on is True
 
