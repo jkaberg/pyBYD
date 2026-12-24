@@ -159,3 +159,32 @@ async def test_battery_heat_surfaces_vehicle_rejection_message(
 
     assert exc_info.value.endpoint == "/control/remoteControlBatteryHeatResult"
     assert "Las condiciones no se cumplen" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_battery_heat_sends_command_pwd_when_pin_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    # #130: a guest account with a control PIN is refused with 5005 unless commandPwd is sent.
+    calls: list[tuple[str, dict]] = []
+    responses = [{"requestSerial": "SERIAL789"}, {"res": 1, "message": "succcess"}, {"res": 2, "message": "succcess"}]
+
+    async def _fake_post_vehicle_json(**kwargs: Any) -> dict[str, Any]:
+        calls.append((kwargs["endpoint"], kwargs["inner"]))
+        return responses.pop(0)
+
+    monkeypatch.setattr(control_api, "post_vehicle_json", _fake_post_vehicle_json)
+
+    cfg = BydConfig(username="user@example.com", password="secret")
+    await control_api.poll_remote_control(
+        cfg,
+        session=AsyncMock(),
+        transport=AsyncMock(),
+        vin=_VIN,
+        command=RemoteCommand.BATTERY_HEAT,
+        control_params=BatteryHeatParams(on=True).to_dedicated_control_params_map(),
+        command_pwd="deadbeef",
+        poll_interval=0.0,
+        command_retries=1,
+    )
+
+    assert calls[0][0] == "/control/remoteControlBatteryHeat"
+    assert calls[0][1]["commandPwd"] == "deadbeef"
