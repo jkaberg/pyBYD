@@ -180,7 +180,9 @@ async def _fetch_control_endpoint(
         control_params=control_params,
         command_pwd=command_pwd,
         request_serial=request_serial,
-        include_command_pwd=not endpoint.startswith("/control/remoteControlBatteryHeat"),
+        # Battery heat sends the PIN only when one is set: a vehicle whose app sends
+        # no PIN (#96 capture) keeps the field out, a guest with a PIN needs it (#130).
+        include_command_pwd=not endpoint.startswith("/control/remoteControlBatteryHeat") or bool(command_pwd),
     )
 
     # Build extra code map: for remote control endpoints, include service errors.
