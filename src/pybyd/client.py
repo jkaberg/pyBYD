@@ -45,6 +45,8 @@ from pybyd._mqtt import (
 from pybyd._transport import SecureTransport
 from pybyd.config import BydConfig
 from pybyd.exceptions import (
+    BydApiError,
+    BydAuthenticationError,
     BydControlPasswordError,
     BydDataUnavailableError,
     BydEndpointNotSupportedError,
@@ -1267,9 +1269,26 @@ class BydClient:
         finally:
             self._data_poll_serials.discard(trigger_serial)
 
+    # The cloud gives up on the full vehicle list after about 32 s on accounts
+    # with 100+ cars and answers 1001. A quick 1001 is something else (#133).
+    _VEHICLE_LIST_TIMEOUT_S: float = 20.0
+
     async def get_vehicles(self) -> list[Vehicle]:
-        """Fetch all vehicles associated with the account."""
-        vehicles = await self._authed_call(_vehicle_api.fetch_vehicle_list)
+        """Fetch all vehicles associated with the account.
+
+        When the full list times out in the cloud, the paged list is used
+        instead. Its entries lack eg ``energy_type`` and
+        ``vehicle_fun_learn_info``, unless an earlier full list had them.
+        """
+        started = time.monotonic()
+        try:
+            vehicles = await self._authed_call(_vehicle_api.fetch_vehicle_list)
+        except BydAuthenticationError:
+            raise  # a rejected login is 1001 too
+        except BydApiError as exc:
+            if exc.code != "1001" or time.monotonic() - started < self._VEHICLE_LIST_TIMEOUT_S:
+                raise
+            vehicles = await self._paged_vehicles(exc)
         self._vehicle_metadata_by_vin = {v.vin: v for v in vehicles if v.vin}
         # A car shared with this account ("Family and friends") must be
         # addressed with userType=1; the list entry gives the first guess,
@@ -1278,6 +1297,19 @@ class BydClient:
             if v.vin:
                 self._guest_vins.setdefault(v.vin, bool(v.empower_id) or v.is_shared)
         return vehicles
+
+    async def _paged_vehicles(self, full_list_error: BydApiError) -> list[Vehicle]:
+        """Fetch the paged vehicle list, or raise *full_list_error* if that fails too."""
+        _logger.debug("Full vehicle list timed out, using the paged list")
+        try:
+            vehicles = await self._authed_call(_vehicle_api.fetch_paged_vehicle_list)
+        except BydAuthenticationError:
+            raise
+        except BydError as exc:
+            _logger.debug("Paged vehicle list failed", exc_info=True)
+            raise full_list_error from exc
+        known = self._vehicle_metadata_by_vin
+        return [Vehicle.model_validate({**known[v.vin].raw, **v.raw}) if v.vin in known else v for v in vehicles]
 
     async def _energy_type_for(self, vin: str) -> EnergyType:
         """Return the per-vehicle :class:`EnergyType`.
