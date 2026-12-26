@@ -9,7 +9,7 @@ import json
 import logging
 import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 import paho.mqtt.client as mqtt
@@ -29,7 +29,8 @@ from pybyd.session import Session
 # so push could not connect at all (#132). Only for this host we ignore the
 # expiry and trust that root ourselves. Chain and hostname are still checked,
 # otherwise anyone in between could collect the MQTT login. Remove this once
-# BYD replaces the certificate, the other regions are fine.
+# BYD replaces the certificate (we log a warning when that happens), the
+# other regions are fine.
 _EXPIRED_CERT_BROKERS = frozenset({"nxmqoversea-tr.byd.auto"})
 
 # X509_V_FLAG_NO_CHECK_TIME from OpenSSL, the ssl module has no name for it
@@ -70,6 +71,13 @@ def _build_tls_context(host: str) -> ssl.SSLContext:
         context.load_verify_locations(cadata=_DIGICERT_GLOBAL_ROOT_CA)
         context.verify_flags = ssl.VerifyFlags(context.verify_flags | _X509_V_FLAG_NO_CHECK_TIME)
     return context
+
+
+def _workaround_is_outdated(host: str, cert: Mapping[str, Any] | None) -> bool:
+    """Whether BYD has renewed a certificate we ignore the expiry of."""
+    if host.lower() not in _EXPIRED_CERT_BROKERS or not cert or "notAfter" not in cert:
+        return False
+    return ssl.cert_time_to_seconds(cert["notAfter"]) > time.time()
 
 
 class MqttBootstrap(BaseModel):
@@ -297,6 +305,7 @@ class BydMqttRuntime:
         # decrypt failure is a payload for another session on the account
         # (eg another login polling), not a stale key (hass-byd-vehicle#195).
         self._key_confirmed = False
+        self._cert_renewal_logged = False
 
     @property
     def is_running(self) -> bool:
@@ -307,6 +316,19 @@ class BydMqttRuntime:
         """Update the AES decryption key (thread-safe string assignment)."""
         self._decrypt_key_hex = key_hex
         self._key_confirmed = False
+
+    def _warn_if_cert_renewed(self, client: mqtt.Client, host: str) -> None:
+        if self._cert_renewal_logged:
+            return
+        sock = client.socket()
+        cert = sock.getpeercert() if isinstance(sock, ssl.SSLSocket) else None
+        if _workaround_is_outdated(host, cert):
+            self._cert_renewal_logged = True
+            self._logger.warning(
+                "BYD has renewed the certificate on %s, so pyBYD no longer needs to ignore its expiry. "
+                "Please let us know at https://github.com/jkaberg/pyBYD/issues so we can update the code",
+                host,
+            )
 
     def start(self, bootstrap: MqttBootstrap) -> None:
         """Connect and subscribe with provided broker details."""
@@ -338,6 +360,7 @@ class BydMqttRuntime:
             reason_code: Any,
             _properties: Any,
         ) -> None:
+            self._warn_if_cert_renewed(c, bootstrap.broker_host)
             if reason_code.value != 0:
                 self._consecutive_connack_refusals += 1
                 n = self._consecutive_connack_refusals
