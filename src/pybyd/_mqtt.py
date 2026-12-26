@@ -7,6 +7,7 @@ import contextlib
 import enum
 import json
 import logging
+import ssl
 import time
 from collections.abc import Callable
 from typing import Any, cast
@@ -22,6 +23,53 @@ from pybyd._transport import SecureTransport
 from pybyd.config import BydConfig
 from pybyd.exceptions import BydCryptoError, BydError
 from pybyd.session import Session
+
+# BYD never renewed the certificate on the Turkish broker: it expired
+# 2025-10-20, and its chain ends in a root that newer CA bundles have dropped,
+# so push could not connect at all (#132). Only for this host we ignore the
+# expiry and trust that root ourselves. Chain and hostname are still checked,
+# otherwise anyone in between could collect the MQTT login. Remove this once
+# BYD replaces the certificate, the other regions are fine.
+_EXPIRED_CERT_BROKERS = frozenset({"nxmqoversea-tr.byd.auto"})
+
+# X509_V_FLAG_NO_CHECK_TIME from OpenSSL, the ssl module has no name for it
+_X509_V_FLAG_NO_CHECK_TIME = 0x200000
+
+# DigiCert Global Root CA, valid until 2031-11-10
+_DIGICERT_GLOBAL_ROOT_CA = """\
+-----BEGIN CERTIFICATE-----
+MIIDrzCCApegAwIBAgIQCDvgVpBCRrGhdWrJWZHHSjANBgkqhkiG9w0BAQUFADBh
+MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3
+d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBD
+QTAeFw0wNjExMTAwMDAwMDBaFw0zMTExMTAwMDAwMDBaMGExCzAJBgNVBAYTAlVT
+MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j
+b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IENBMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4jvhEXLeqKTTo1eqUKKPC3eQyaKl7hLOllsB
+CSDMAZOnTjC3U/dDxGkAV53ijSLdhwZAAIEJzs4bg7/fzTtxRuLWZscFs3YnFo97
+nh6Vfe63SKMI2tavegw5BmV/Sl0fvBf4q77uKNd0f3p4mVmFaG5cIzJLv07A6Fpt
+43C/dxC//AH2hdmoRBBYMql1GNXRor5H4idq9Joz+EkIYIvUX7Q6hL+hqkpMfT7P
+T19sdl6gSzeRntwi5m3OFBqOasv+zbMUZBfHWymeMr/y7vrTC0LUq7dBMtoM1O/4
+gdW7jVg/tRvoSSiicNoxBN33shbyTApOB6jtSj1etX+jkMOvJwIDAQABo2MwYTAO
+BgNVHQ8BAf8EBAMCAYYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUA95QNVbR
+TLtm8KPiGxvDl7I90VUwHwYDVR0jBBgwFoAUA95QNVbRTLtm8KPiGxvDl7I90VUw
+DQYJKoZIhvcNAQEFBQADggEBAMucN6pIExIK+t1EnE9SsPTfrgT1eXkIoyQY/Esr
+hMAtudXH/vTBH1jLuG2cenTnmCmrEbXjcKChzUyImZOMkXDiqw8cvpOp/2PV5Adg
+06O/nVsJ8dWO41P0jmP6P6fbtGbfYmbW0W5BjfIttep3Sp+dWOIrWcBAI+0tKIJF
+PnlUkiaY4IBIqDfv8NZ5YBberOgOzW6sRBc4L0na4UU+Krk2U886UAb3LujEV0ls
+YSEY1QSteDwsOoBrp+uvFRTp2InBuThs4pFsiv9kuXclVzDAGySj4dzp30d8tbQk
+CAUw7C29C79Fv1C5qfPrmAESrciIxpg0X40KPMbp1ZWVbd4=
+-----END CERTIFICATE-----
+"""
+
+
+def _build_tls_context(host: str) -> ssl.SSLContext:
+    """TLS context for the broker, verifying certificate and hostname."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs()
+    if host.lower() in _EXPIRED_CERT_BROKERS:
+        context.load_verify_locations(cadata=_DIGICERT_GLOBAL_ROOT_CA)
+        context.verify_flags = ssl.VerifyFlags(context.verify_flags | _X509_V_FLAG_NO_CHECK_TIME)
+    return context
 
 
 class MqttBootstrap(BaseModel):
@@ -278,7 +326,7 @@ class BydMqttRuntime:
         )
         client.enable_logger(self._logger)
         client.username_pw_set(bootstrap.username, bootstrap.password)
-        client.tls_set()
+        client.tls_set_context(_build_tls_context(bootstrap.broker_host))
 
         self._topic = bootstrap.topic
         self._key_confirmed = False
