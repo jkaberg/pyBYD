@@ -1342,3 +1342,22 @@ class TestOilPercentSentinel:
     def test_non_negative_values_preserved(self) -> None:
         assert VehicleRealtimeData.model_validate({"oil_percent": 0}).oil_percent == 0.0
         assert VehicleRealtimeData.model_validate({"oil_percent": 74.0}).oil_percent == 74.0
+
+
+class TestSetpointSentinel:
+    """``-129`` setpoints (climate off) normalise to None."""
+
+    def test_hvac_setpoints(self) -> None:
+        data = HvacStatus.model_validate({"mainSettingTempNew": -129, "copilotSettingTempNew": -129.0})
+
+        assert data.main_setting_temp_new is None
+        assert data.copilot_setting_temp_new is None
+
+    def test_realtime_setpoint(self) -> None:
+        data = VehicleRealtimeData.model_validate({"mainSettingTempNew": -129})
+
+        assert data.main_setting_temp_new is None
+
+    def test_real_setpoint_preserved(self) -> None:
+        assert HvacStatus.model_validate({"mainSettingTempNew": 22.0}).main_setting_temp_new == 22.0
+        assert VehicleRealtimeData.model_validate({"mainSettingTempNew": 22.0}).main_setting_temp_new == 22.0

@@ -455,6 +455,7 @@ class VehicleRealtimeData(BydBaseModel):
 
     _SENTINEL_RULES: ClassVar[dict[str, Callable[..., bool]]] = {
         "temp_in_car": is_temp_sentinel,
+        "main_setting_temp_new": is_temp_sentinel,
         "full_hour": is_negative,
         "full_minute": is_negative,
         "remaining_hours": is_negative,
@@ -525,7 +526,7 @@ class VehicleRealtimeData(BydBaseModel):
     main_setting_temp: int | None = None
     """Driver-side set temperature on BYD scale (1-17)."""
     main_setting_temp_new: float | None = None
-    """Driver-side set temperature (deg C, precise)."""
+    """Driver-side set temperature (deg C, precise). Sentinel ``-129`` -> ``None``."""
     air_run_state: AirRunState | None = None
     """Whether the A/C is running."""
 

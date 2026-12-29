@@ -83,6 +83,8 @@ class HvacStatus(BydBaseModel):
     }
 
     _SENTINEL_RULES: ClassVar[dict[str, Callable[..., bool]]] = {
+        "main_setting_temp_new": is_temp_sentinel,
+        "copilot_setting_temp_new": is_temp_sentinel,
         "temp_in_car": is_temp_sentinel,
         "temp_out_car": is_temp_sentinel,
     }
@@ -109,11 +111,11 @@ class HvacStatus(BydBaseModel):
     main_setting_temp: float | None = None
     """Driver-side set temperature on BYD scale (1-17)."""
     main_setting_temp_new: float | None = None
-    """Driver-side set temperature (deg C, precise)."""
+    """Driver-side set temperature (deg C, precise). Sentinel ``-129`` -> ``None``."""
     copilot_setting_temp: float | None = None
     """Passenger-side set temperature on BYD scale (1-17)."""
     copilot_setting_temp_new: float | None = None
-    """Passenger-side set temperature (deg C, precise)."""
+    """Passenger-side set temperature (deg C, precise). Sentinel ``-129`` -> ``None``."""
     temp_in_car: float | None = None
     """Interior temperature (deg C). Sentinel ``-129`` -> ``None``."""
     temp_out_car: float | None = None
