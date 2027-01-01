@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pybyd.models.control import RemoteControlResult
+
 
 class BydError(Exception):
     """Base exception for all pybyd errors."""
@@ -77,7 +82,21 @@ class BydRemoteControlError(BydApiError):
     This is raised for terminal control failures (``controlState=2``)
     and for known remote-control service-level failures returned by
     control endpoints (for example code ``1009``).
+
+    ``result`` holds the vehicle's answer when it refused the command, eg
+    ``result.battery_temperature`` after a battery heat that wasn't needed.
     """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "",
+        endpoint: str = "",
+        result: RemoteControlResult | None = None,
+    ) -> None:
+        self.result = result
+        super().__init__(message, code=code, endpoint=endpoint)
 
 
 class BydControlPasswordError(BydApiError):

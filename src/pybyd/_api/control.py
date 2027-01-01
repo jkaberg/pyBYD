@@ -395,11 +395,12 @@ async def _poll_remote_control_once(
     if isinstance(result, dict) and _is_remote_control_ready(result):
         parsed = parse_remote_control_result_data(result)
         if parsed.control_state == 2:
-            msg = result.get("message") or result.get("msg") or "controlState=2"
+            msg = parsed.battery_heat_result_message or result.get("message") or result.get("msg") or "controlState=2"
             raise BydRemoteControlError(
                 f"Remote control {command.name} failed: {msg}",
                 code="2",
                 endpoint=trigger_endpoint,
+                result=parsed,
             )
         return parsed
 
@@ -425,6 +426,10 @@ async def _poll_remote_control_once(
         else:
             if mqtt_result is not None:
                 mqtt_terminal = _is_remote_control_ready(mqtt_result.model_dump(by_alias=True))
+                # For battery heat ``res=2`` only says the vehicle answered; the
+                # outcome is in ``batteryHeatResult``, so poll when it's missing.
+                if is_battery_heat and mqtt_result.success and mqtt_result.battery_heat_result is None:
+                    mqtt_terminal = False
                 if not mqtt_terminal:
                     _logger.debug(
                         "Remote control %s MQTT result still pending; falling back to polling",
@@ -438,12 +443,17 @@ async def _poll_remote_control_once(
                         mqtt_result.control_state,
                     )
                     if mqtt_result.control_state == 2:
-                        msg = mqtt_result.raw.get("message") or mqtt_result.raw.get("msg")
+                        msg = (
+                            mqtt_result.battery_heat_result_message
+                            or mqtt_result.raw.get("message")
+                            or mqtt_result.raw.get("msg")
+                        )
                         detail = f": {msg}" if msg else " (controlState=2)"
                         raise BydRemoteControlError(
                             f"Remote control {command.name} rejected by vehicle{detail}",
                             code="2",
                             endpoint=trigger_endpoint,
+                            result=mqtt_result,
                         )
                     return mqtt_result
             _logger.debug("Remote control %s mqtt_wait returned no result; falling back to polling", command.name)
@@ -495,7 +505,7 @@ async def _poll_remote_control_once(
         parsed.control_state,
     )
     if parsed.control_state == 2:
-        msg = (
+        msg = parsed.battery_heat_result_message or (
             (latest.get("message") or latest.get("msg") or "controlState=2")
             if isinstance(latest, dict)
             else "controlState=2"
@@ -504,6 +514,7 @@ async def _poll_remote_control_once(
             f"Remote control {command.name} failed: {msg}",
             code="2",
             endpoint=poll_endpoint,
+            result=parsed,
         )
     if not reached_terminal:
         # Loop exhausted without the cloud ever returning a terminal result —
