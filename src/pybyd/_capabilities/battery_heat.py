@@ -43,6 +43,10 @@ class BatteryHeatCapability:
     async def heat(self, *, on: bool) -> None:
         """Enable or disable battery heating.
 
+        Raises :class:`BydRemoteControlError` when the vehicle refuses, eg
+        because the battery is warm enough. The reading is then in
+        ``exc.result.battery_temperature``.
+
         Parameters
         ----------
         on

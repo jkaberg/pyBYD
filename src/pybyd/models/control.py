@@ -97,6 +97,11 @@ class RemoteControlResult(BydBaseModel):
 
         merged = dict(values)
 
+        # The battery-heat result nests the vehicle's answer one level down.
+        answer = merged.get("respondData")
+        if isinstance(answer, dict):
+            merged = {**answer, **merged}
+
         # BYD ``res`` field (from /remoteControlResult and MQTT acks):
         #   1 = command received / in progress (keep polling)
         #   2, 4 = success (terminal)
@@ -581,15 +586,20 @@ class BatteryHeatParams(ControlParams):
     """Parameters for battery heating (commandType ``BATTERYHEAT``)."""
 
     on: bool = Field(..., serialization_alias="batteryHeatSwitch")
-    heat_type: int = Field(default=2, exclude=True)
+    heat_type: int | None = Field(default=None, exclude=True)
 
     @field_serializer("on")
     def _serialize_on(self, value: bool) -> int:
         return 1 if value else 0
 
     def to_dedicated_control_params_map(self) -> dict[str, Any]:
-        """Return wire params for ``/control/remoteControlBatteryHeat`` (``10100001``)."""
+        """Return wire params for ``/control/remoteControlBatteryHeat`` (``10100001``).
+
+        On sends what app 3.6.0 sends. ``batteryHeat: 1`` is accepted too, but
+        then a refusal comes back without the battery temperature (#20).
+        """
+        default_type = 0 if self.on else 2
         return {
-            "batteryHeat": 1 if self.on else 0,
-            "heatType": self.heat_type,
+            "batteryHeat": 3 if self.on else 0,
+            "heatType": default_type if self.heat_type is None else self.heat_type,
         }
