@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pydantic import Field
 
 from pybyd.models._base import BydBaseModel
-from pybyd.models.command_gating import known_command_function_nos, with_trunk_fallback
+from pybyd.models.command_gating import known_command_function_nos, learn_info_matches, with_trunk_fallback
 
 _NON_ALNUM_RE = re.compile(r"[^A-Z0-9]")
 
@@ -20,8 +20,9 @@ class FeatureSpec:
 
     Maps a capability flag (used by integrations to gate entity creation)
     to the BYD ``functionNo`` value(s) that signal whether the vehicle
-    supports it.  ``category`` distinguishes user-visible categories so
-    the integration can group entries (e.g. "command" vs "diagnostic").
+    supports it.  Features without a known functionNo can instead require
+    positive ``vehicleFunLearnInfo`` keys.  ``category`` distinguishes
+    user-visible categories so the integration can group entries.
     """
 
     key: str
@@ -29,6 +30,7 @@ class FeatureSpec:
     function_nos: tuple[str, ...]
     category: str
     description: str = ""
+    learn_info_keys: tuple[str, ...] = ()
 
 
 # Single source of truth for "feature key → BYD functionNo(s) → human label".
@@ -52,6 +54,13 @@ FEATURE_REGISTRY: tuple[FeatureSpec, ...] = (
     FeatureSpec("rear_right_seat_ventilation", "Rear right seat ventilation", ("10030008",), "command"),
     FeatureSpec("find_car", "Find car (horn + lights)", ("1007",), "command"),
     FeatureSpec("flash_lights", "Flash lights", ("1008",), "command"),
+    FeatureSpec(
+        "parking_lights_off",
+        "Turn parking lights off",
+        (),
+        "command",
+        learn_info_keys=("lightStopVehConfigLearnInfo",),
+    ),
     FeatureSpec("close_windows", "Close windows", ("1026",), "command"),
     FeatureSpec("open_windows", "Open windows (vent)", ("1026",), "command"),
     FeatureSpec("location", "Vehicle location (GPS)", ("1014",), "metadata"),
@@ -221,6 +230,7 @@ class VehicleCapabilities(BydBaseModel):
 
     find_car: bool | None = None
     flash_lights: bool | None = None
+    parking_lights_off: bool | None = None
     close_windows: bool | None = None
     open_windows: bool | None = None
     location: bool | None = None
@@ -299,9 +309,14 @@ class VehicleCapabilities(BydBaseModel):
         def require(required_function_nos: tuple[str, ...] | list[str]) -> bool:
             return any(function_no in effective_function_nos for function_no in required_function_nos)
 
+        def supported(spec: FeatureSpec) -> bool:
+            function_no_ok = not spec.function_nos or require(spec.function_nos)
+            learn_info_ok = not spec.learn_info_keys or bool(learn_info_matches(learn_info, list(spec.learn_info_keys)))
+            return function_no_ok and learn_info_ok
+
         # Drive every flag from the registry so the spec stays the
         # single source of truth.
-        flags: dict[str, bool] = {spec.key: require(spec.function_nos) for spec in FEATURE_REGISTRY}
+        flags: dict[str, bool] = {spec.key: supported(spec) for spec in FEATURE_REGISTRY}
 
         return cls.model_validate(
             {
@@ -370,6 +385,7 @@ class VehicleCapabilities(BydBaseModel):
                 "rear_right_seat_ventilation",
                 "find_car",
                 "flash_lights",
+                "parking_lights_off",
                 "close_windows",
                 "open_windows",
                 "open_trunk",
