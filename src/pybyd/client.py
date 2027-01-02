@@ -1847,6 +1847,16 @@ class BydClient:
         pwd = self._require_command_pwd(command_pwd)
         return await self._remote_control(vin, RemoteCommand.FLASH_LIGHTS, command_pwd=pwd)
 
+    async def turn_off_parking_lights(
+        self,
+        vin: str,
+        *,
+        command_pwd: str | None = None,
+    ) -> RemoteControlResult:
+        """Turn parking lights off when ``lightStopVehConfigLearnInfo`` is positive."""
+        pwd = self._require_command_pwd(command_pwd)
+        return await self._remote_control(vin, RemoteCommand.CLOSE_PARKING_LIGHTS, command_pwd=pwd)
+
     async def close_windows(
         self,
         vin: str,

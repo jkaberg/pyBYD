@@ -175,6 +175,8 @@ class BydCar:
             execute_command=self._execute_command,
             find_available=self._capabilities.find_car,
             flash_available=self._capabilities.flash_lights,
+            parking_lights_off_fn=client.turn_off_parking_lights,
+            parking_lights_off_available=self._capabilities.parking_lights_off,
         )
         self.windows = WindowsCapability(
             close_fn=client.close_windows,

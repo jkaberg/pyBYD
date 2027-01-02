@@ -34,6 +34,7 @@ class RemoteCommand(enum.StrEnum):
     SCHEDULE_CLIMATE = "BOOKINGAIR"
     FIND_CAR = "FINDCAR"
     FLASH_LIGHTS = "FLASHLIGHTNOWHISTLE"
+    CLOSE_PARKING_LIGHTS = "CLOSELIGHTSTOP"
     CLOSE_WINDOWS = "CLOSEWINDOW"
     # Counterpart to CLOSEWINDOW.  Live-verified on Sealion 7: opens
     # the windows to a ~10 % vent crack (not full-drop).  BYD's native

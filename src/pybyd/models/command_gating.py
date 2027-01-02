@@ -1,8 +1,9 @@
 """Command gating rules and verdicts for remote-control preflight checks.
 
 Mapping contract:
-- This module is the command-level source of truth: `RemoteCommand` -> required `functionNo` values.
-- Gating is strict and functionNo-only: if any required value for a gate is present, it is supported.
+- This module is the command-level source of truth: `RemoteCommand` -> required capability values.
+- Rules with functionNos require at least one. A rule without functionNos is learn-info-only and
+  requires a positive learn-info value even when the caller has no learn-info data.
 
 How to add support:
 1) Add/extend a rule in `_COMMAND_GATE_RULES` for the command/gate variant.
@@ -27,7 +28,8 @@ if TYPE_CHECKING:
 class CommandGateRule(BydBaseModel):
     """Canonical command gate definition.
 
-    ``required_function_nos`` is the coarse gate from ``cfFixedList``.
+    ``required_function_nos`` is the coarse gate from ``cfFixedList``;
+    leave it empty for a feature that only has a learn-info capability.
     ``required_learn_info_keys`` is the optional finer gate from
     ``getVehicles.vehicleFunLearnInfo``: when set, at least one listed
     key must resolve to a positive value (typically ``1``) for the rule
@@ -148,6 +150,14 @@ _COMMAND_GATE_RULES: tuple[CommandGateRule, ...] = (
     ),
     CommandGateRule.model_validate(
         {
+            "gateId": "parking_lights_off",
+            "command": RemoteCommand.CLOSE_PARKING_LIGHTS,
+            "requiredFunctionNos": [],
+            "requiredLearnInfoKeys": ["lightStopVehConfigLearnInfo"],
+        }
+    ),
+    CommandGateRule.model_validate(
+        {
             "gateId": "seat_driver",
             "command": RemoteCommand.SEAT_CLIMATE,
             "requiredFunctionNos": ["10030001", "10030002", "10300003"],
@@ -223,7 +233,7 @@ def _require(function_nos: set[str], required_function_nos: list[str]) -> bool:
     return any(function_no in function_nos for function_no in required_function_nos)
 
 
-def _learn_info_match(
+def learn_info_matches(
     learn_info: Mapping[str, int] | None,
     required_keys: list[str],
 ) -> list[str]:
@@ -251,7 +261,7 @@ def with_trunk_fallback(function_nos: set[str], learn_info: Mapping[str, int] | 
     """
     if function_nos & _TRUNK_COMMAND_FUNCTION_NOS or "10020003" not in function_nos:
         return function_nos
-    if not _learn_info_match(learn_info, ["trunkLearnInfo"]):
+    if not learn_info_matches(learn_info, ["trunkLearnInfo"]):
         return function_nos
     return function_nos | _TRUNK_COMMAND_FUNCTION_NOS
 
@@ -290,6 +300,7 @@ _COMMAND_GUEST_PERMISSION: dict[RemoteCommand, str] = {
     RemoteCommand.CLOSE_WINDOWS: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.FIND_CAR: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.FLASH_LIGHTS: GUEST_PERMISSION_BASIC_CONTROL,
+    RemoteCommand.CLOSE_PARKING_LIGHTS: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.BATTERY_HEAT: GUEST_PERMISSION_BATTERY_HEAT,
     RemoteCommand.START_CHARGE: GUEST_PERMISSION_CHARGING,
     RemoteCommand.STOP_CHARGE: GUEST_PERMISSION_CHARGING,
@@ -359,14 +370,17 @@ def _evaluate_rule(
         function_no for function_no in rule.required_function_nos if function_no not in matched_function_nos
     )
 
-    fn_supported = _require(effective_fns, rule.required_function_nos)
+    fn_supported = not rule.required_function_nos or _require(effective_fns, rule.required_function_nos)
 
-    # Fine gate: only enforced when the rule declares it AND the caller
-    # actually provided a ``learn_info`` mapping.  Rules without
-    # ``required_learn_info_keys`` keep the original function_no-only
-    # contract, so this stays additive.
-    matched_learn_info_keys = _learn_info_match(learn_info, rule.required_learn_info_keys)
-    learn_info_supported = not rule.required_learn_info_keys or learn_info is None or bool(matched_learn_info_keys)
+    # Fine gate: combined functionNo + learn-info rules preserve the old
+    # missing-data behaviour. Learn-info-only rules must fail closed when
+    # the caller has no mapping, otherwise every car would look supported.
+    matched_learn_info_keys = learn_info_matches(learn_info, rule.required_learn_info_keys)
+    learn_info_supported = (
+        not rule.required_learn_info_keys
+        or (learn_info is None and bool(rule.required_function_nos))
+        or bool(matched_learn_info_keys)
+    )
     guest_supported = _guest_permission_ok(
         rule.command,
         is_shared=is_shared,
