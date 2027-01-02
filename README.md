@@ -79,6 +79,7 @@ Supported command methods include:
 
 - `lock` / `unlock`
 - `start_climate` / `stop_climate` / `schedule_climate`
+- `set_front_defrost` / `set_electric_defrost` / `set_front_wiper_heat`
 - `set_seat_climate` / `set_battery_heat`
 - `find_car` / `flash_lights` / `close_windows`
 

@@ -1913,6 +1913,42 @@ class BydClient:
         pwd = self._require_command_pwd(command_pwd)
         return await self._remote_control(vin, RemoteCommand.CLOSE_TRUNK, command_pwd=pwd)
 
+    async def set_front_defrost(
+        self,
+        vin: str,
+        *,
+        enable: bool,
+        command_pwd: str | None = None,
+    ) -> RemoteControlResult:
+        """Turn front defrost on or off (functionNo 1018)."""
+        pwd = self._require_command_pwd(command_pwd)
+        command = RemoteCommand.FRONT_DEFROST_ON if enable else RemoteCommand.FRONT_DEFROST_OFF
+        return await self._remote_control(vin, command, command_pwd=pwd)
+
+    async def set_electric_defrost(
+        self,
+        vin: str,
+        *,
+        enable: bool,
+        command_pwd: str | None = None,
+    ) -> RemoteControlResult:
+        """Turn electric/rear defrost on or off (functionNo 1019)."""
+        pwd = self._require_command_pwd(command_pwd)
+        command = RemoteCommand.ELECTRIC_DEFROST_ON if enable else RemoteCommand.ELECTRIC_DEFROST_OFF
+        return await self._remote_control(vin, command, command_pwd=pwd)
+
+    async def set_front_wiper_heat(
+        self,
+        vin: str,
+        *,
+        enable: bool,
+        command_pwd: str | None = None,
+    ) -> RemoteControlResult:
+        """Turn front wiper heating on or off (functionNo 1033)."""
+        pwd = self._require_command_pwd(command_pwd)
+        command = RemoteCommand.FRONT_WIPER_HEAT_ON if enable else RemoteCommand.FRONT_WIPER_HEAT_OFF
+        return await self._remote_control(vin, command, command_pwd=pwd)
+
     async def schedule_climate(
         self,
         vin: str,
