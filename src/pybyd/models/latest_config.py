@@ -40,6 +40,9 @@ FEATURE_REGISTRY: tuple[FeatureSpec, ...] = (
     FeatureSpec("unlock", "Unlock doors", ("1006",), "command"),
     FeatureSpec("climate", "Climate (HVAC)", ("1001", "10300001", "1015"), "command"),
     FeatureSpec("car_on", "Car on / one-tap prep", ("1001", "10300001", "1015"), "command"),
+    FeatureSpec("front_defrost", "Front defrost", ("1018",), "command"),
+    FeatureSpec("electric_defrost", "Electric/rear defrost", ("1019",), "command"),
+    FeatureSpec("front_wiper_heat", "Front wiper heat", ("1033",), "command"),
     FeatureSpec("battery_heat", "Battery heating", ("10300002", "10100001", "10100002"), "command"),
     FeatureSpec("steering_wheel_heat", "Steering-wheel heat", ("10030010", "10300004"), "command"),
     FeatureSpec("driver_seat_heat", "Driver seat heat", ("10030002", "10300003"), "command"),
@@ -207,6 +210,9 @@ class VehicleCapabilities(BydBaseModel):
     unlock: bool | None = None
     climate: bool | None = None
     car_on: bool | None = None
+    front_defrost: bool | None = None
+    electric_defrost: bool | None = None
+    front_wiper_heat: bool | None = None
     battery_heat: bool | None = None
     steering_wheel_heat: bool | None = None
 
@@ -359,6 +365,9 @@ class VehicleCapabilities(BydBaseModel):
                 "unlock",
                 "climate",
                 "car_on",
+                "front_defrost",
+                "electric_defrost",
+                "front_wiper_heat",
                 "steering_wheel_heat",
                 "driver_seat_heat",
                 "driver_seat_ventilation",

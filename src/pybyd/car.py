@@ -140,6 +140,12 @@ class BydCar:
             get_state=lambda: self._engine.snapshot,
             refresh_fn=self.update_hvac,
             available=self._capabilities.climate,
+            front_defrost_fn=client.set_front_defrost,
+            electric_defrost_fn=client.set_electric_defrost,
+            front_wiper_heat_fn=client.set_front_wiper_heat,
+            front_defrost_available=self._capabilities.front_defrost,
+            electric_defrost_available=self._capabilities.electric_defrost,
+            front_wiper_heat_available=self._capabilities.front_wiper_heat,
         )
         self.seat = SeatCapability(
             set_seat_climate_fn=client.set_seat_climate,

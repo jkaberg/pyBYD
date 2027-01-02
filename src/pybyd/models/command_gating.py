@@ -146,6 +146,21 @@ _COMMAND_GATE_RULES: tuple[CommandGateRule, ...] = (
             "requiredFunctionNos": ["1021"],
         }
     ),
+    *[
+        CommandGateRule.model_validate(
+            {
+                "gateId": gate_id,
+                "command": command,
+                "requiredFunctionNos": [function_no],
+            }
+        )
+        for gate_id, function_no, commands in (
+            ("front_defrost", "1018", (RemoteCommand.FRONT_DEFROST_ON, RemoteCommand.FRONT_DEFROST_OFF)),
+            ("electric_defrost", "1019", (RemoteCommand.ELECTRIC_DEFROST_ON, RemoteCommand.ELECTRIC_DEFROST_OFF)),
+            ("front_wiper_heat", "1033", (RemoteCommand.FRONT_WIPER_HEAT_ON, RemoteCommand.FRONT_WIPER_HEAT_OFF)),
+        )
+        for command in commands
+    ],
     CommandGateRule.model_validate(
         {
             "gateId": "seat_driver",
@@ -281,6 +296,12 @@ _COMMAND_GUEST_PERMISSION: dict[RemoteCommand, str] = {
     RemoteCommand.START_CLIMATE: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.STOP_CLIMATE: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.SCHEDULE_CLIMATE: GUEST_PERMISSION_BASIC_CONTROL,
+    RemoteCommand.FRONT_DEFROST_ON: GUEST_PERMISSION_BASIC_CONTROL,
+    RemoteCommand.FRONT_DEFROST_OFF: GUEST_PERMISSION_BASIC_CONTROL,
+    RemoteCommand.ELECTRIC_DEFROST_ON: GUEST_PERMISSION_BASIC_CONTROL,
+    RemoteCommand.ELECTRIC_DEFROST_OFF: GUEST_PERMISSION_BASIC_CONTROL,
+    RemoteCommand.FRONT_WIPER_HEAT_ON: GUEST_PERMISSION_BASIC_CONTROL,
+    RemoteCommand.FRONT_WIPER_HEAT_OFF: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.SEAT_CLIMATE: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.LOCK: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.UNLOCK: GUEST_PERMISSION_BASIC_CONTROL,

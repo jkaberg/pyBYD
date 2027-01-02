@@ -41,6 +41,12 @@ class HvacCapability:
         get_state: Callable[[], VehicleSnapshot] | None = None,
         refresh_fn: Callable[[], Awaitable[Any]] | None = None,
         available: bool | None = True,
+        front_defrost_fn: Callable[..., Awaitable[Any]] | None = None,
+        electric_defrost_fn: Callable[..., Awaitable[Any]] | None = None,
+        front_wiper_heat_fn: Callable[..., Awaitable[Any]] | None = None,
+        front_defrost_available: bool | None = False,
+        electric_defrost_available: bool | None = False,
+        front_wiper_heat_available: bool | None = False,
     ) -> None:
         self._start_fn = start_fn
         self._stop_fn = stop_fn
@@ -50,10 +56,28 @@ class HvacCapability:
         self._get_state = get_state
         self._refresh_fn = refresh_fn
         self._available = available
+        self._front_defrost_fn = front_defrost_fn
+        self._electric_defrost_fn = electric_defrost_fn
+        self._front_wiper_heat_fn = front_wiper_heat_fn
+        self._front_defrost_available = front_defrost_available
+        self._electric_defrost_available = electric_defrost_available
+        self._front_wiper_heat_available = front_wiper_heat_available
 
     @property
     def available(self) -> bool:
         return bool(self._available)
+
+    @property
+    def front_defrost_available(self) -> bool:
+        return bool(self._front_defrost_available)
+
+    @property
+    def electric_defrost_available(self) -> bool:
+        return bool(self._electric_defrost_available)
+
+    @property
+    def front_wiper_heat_available(self) -> bool:
+        return bool(self._front_wiper_heat_available)
 
     @property
     def temp_offset(self) -> float:
@@ -240,6 +264,57 @@ class HvacCapability:
             return await self._stop_fn(self._vin)
 
         await self._execute(_cmd, specs)
+
+    async def set_front_defrost(self, on: bool) -> None:
+        """Turn front defrost on or off, when functionNo 1018 is present."""
+        await self._set_auxiliary(
+            self._front_defrost_fn,
+            self._front_defrost_available,
+            on=on,
+            feature="front defrost",
+            endpoint="hvac.front_defrost",
+        )
+
+    async def set_electric_defrost(self, on: bool) -> None:
+        """Turn electric/rear defrost on or off, when functionNo 1019 is present."""
+        await self._set_auxiliary(
+            self._electric_defrost_fn,
+            self._electric_defrost_available,
+            on=on,
+            feature="electric defrost",
+            endpoint="hvac.electric_defrost",
+        )
+
+    async def set_front_wiper_heat(self, on: bool) -> None:
+        """Turn front wiper heating on or off, when functionNo 1033 is present."""
+        await self._set_auxiliary(
+            self._front_wiper_heat_fn,
+            self._front_wiper_heat_available,
+            on=on,
+            feature="front wiper heat",
+            endpoint="hvac.front_wiper_heat",
+        )
+
+    async def _set_auxiliary(
+        self,
+        command_fn: Callable[..., Awaitable[Any]] | None,
+        available: bool | None,
+        *,
+        on: bool,
+        feature: str,
+        endpoint: str,
+    ) -> None:
+        if not available or command_fn is None:
+            raise BydEndpointNotSupportedError(
+                f"{feature} capability not supported for VIN {self._vin}",
+                code="capability_unsupported",
+                endpoint=endpoint,
+            )
+
+        async def _cmd() -> Any:
+            return await command_fn(self._vin, enable=on)
+
+        await self._execute(_cmd, [])
 
     async def schedule(self, params: ClimateScheduleParams) -> None:
         """Schedule climate control.
