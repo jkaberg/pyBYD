@@ -39,7 +39,7 @@ from pybyd._state_engine import ProjectionSpec, VehicleSnapshot, VehicleStateEng
 from pybyd.exceptions import BydRemoteControlError
 from pybyd.models.charging import ChargingStatus
 from pybyd.models.command_gating import evaluate_command_gate
-from pybyd.models.control import ChargeChangeResult, RemoteCommand
+from pybyd.models.control import ChargeChangeResult, RemoteCommand, RemoteControlResult
 from pybyd.models.energy import EnergyConsumption
 from pybyd.models.gps import GpsInfo
 from pybyd.models.hvac import HvacStatus
@@ -257,6 +257,10 @@ class BydCar:
         await self._engine.update_charging(status)
         await self._engine.update_charging_schedule(schedule)
         return status
+
+    async def shutdown(self) -> RemoteControlResult:
+        """Power off the vehicle, when functionNo 1031 is advertised."""
+        return await self._client.shutdown_vehicle(self._vin)
 
     async def start_charging(self) -> ChargeChangeResult:
         """Start charging immediately and wait for the toggle to settle.

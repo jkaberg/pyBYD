@@ -1913,6 +1913,16 @@ class BydClient:
         pwd = self._require_command_pwd(command_pwd)
         return await self._remote_control(vin, RemoteCommand.CLOSE_TRUNK, command_pwd=pwd)
 
+    async def shutdown_vehicle(
+        self,
+        vin: str,
+        *,
+        command_pwd: str | None = None,
+    ) -> RemoteControlResult:
+        """Power off the vehicle with BYD's one-click shutdown (functionNo 1031)."""
+        pwd = self._require_command_pwd(command_pwd)
+        return await self._remote_control(vin, RemoteCommand.SHUTDOWN, command_pwd=pwd)
+
     async def schedule_climate(
         self,
         vin: str,
