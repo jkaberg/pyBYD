@@ -81,6 +81,7 @@ Supported command methods include:
 - `start_climate` / `stop_climate` / `schedule_climate`
 - `set_seat_climate` / `set_battery_heat`
 - `find_car` / `flash_lights` / `close_windows`
+- `shutdown_vehicle`
 
 ## Per-vehicle API (BydCar)
 

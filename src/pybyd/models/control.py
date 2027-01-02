@@ -43,6 +43,7 @@ class RemoteCommand(enum.StrEnum):
     BATTERY_HEAT = "BATTERYHEAT"
     OPEN_TRUNK = "OPENTRUNK"
     CLOSE_TRUNK = "CLOSETRUNK"
+    SHUTDOWN = "TURNOFFENGINE"
     # `START_CHARGE` / `STOP_CHARGE` are synthetic values (never sent on the
     # wire as a `commandType`).  The on-the-wire smart-charging toggle goes via
     # `/control/smartCharge/changeChargeStatue` with ``status: "1"`` (start) or

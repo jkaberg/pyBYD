@@ -148,6 +148,13 @@ _COMMAND_GATE_RULES: tuple[CommandGateRule, ...] = (
     ),
     CommandGateRule.model_validate(
         {
+            "gateId": "one_click_shutdown",
+            "command": RemoteCommand.SHUTDOWN,
+            "requiredFunctionNos": ["1031"],
+        }
+    ),
+    CommandGateRule.model_validate(
+        {
             "gateId": "seat_driver",
             "command": RemoteCommand.SEAT_CLIMATE,
             "requiredFunctionNos": ["10030001", "10030002", "10300003"],
@@ -286,6 +293,7 @@ _COMMAND_GUEST_PERMISSION: dict[RemoteCommand, str] = {
     RemoteCommand.UNLOCK: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.OPEN_TRUNK: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.CLOSE_TRUNK: GUEST_PERMISSION_BASIC_CONTROL,
+    RemoteCommand.SHUTDOWN: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.OPEN_WINDOWS: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.CLOSE_WINDOWS: GUEST_PERMISSION_BASIC_CONTROL,
     RemoteCommand.FIND_CAR: GUEST_PERMISSION_BASIC_CONTROL,
